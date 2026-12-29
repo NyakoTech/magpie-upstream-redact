@@ -21,7 +21,7 @@ magpie plugin add ./magpie-upstream-redact
 Or use a git spec once the repository is hosted, for example:
 
 ```sh
-magpie plugin add github:OWNER/magpie-upstream-redact
+magpie plugin add github:NyakoTech/magpie-upstream-redact
 ```
 
 The management page is available under **Plugins → Upstream Redact**. The middleware has no rules until options are saved, so installing it alone does not change requests.
