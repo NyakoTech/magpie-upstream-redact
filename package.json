@@ -1,0 +1,48 @@
+{
+  "name": "magpie-upstream-redact",
+  "version": "0.1.0",
+  "description": "Rewrite system prompts and round-trip tool names per upstream provider, with a Magpie management page.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test"
+  },
+  "files": [
+    "upstream-redact.middleware.mjs",
+    "page",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "magpie-middleware",
+    "magpie-page",
+    "system-prompt",
+    "tool-names"
+  ],
+  "magpie": {
+    "name": "Upstream Redact",
+    "middleware": "./upstream-redact.middleware.mjs",
+    "page": {
+      "title": "Upstream Redact",
+      "titles": {
+        "zh": "上游改写",
+        "zh-TW": "上游改寫"
+      },
+      "file": "page/index.html",
+      "icon": "page/icon.svg"
+    },
+    "permissions": [
+      "providers:list"
+    ],
+    "options": {
+      "version": 1,
+      "global": {
+        "prompt": [],
+        "tools": []
+      },
+      "providers": {}
+    }
+  }
+}
