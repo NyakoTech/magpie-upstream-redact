@@ -98,58 +98,53 @@ test("load and save preserve rules, disabled state, extra keys and provider sect
   assert.equal(saved.providers.other.prompt[0].id, "p2");
 });
 
-test("malformed provider sections are ignored instead of becoming overrides", () => {
+test("malformed provider sections are ignored while global rules still apply", () => {
   const config = M.loadConfig({
     global: { prompt: [{ mode: "substring", find: "a", replace: "b" }] },
     providers: { broken: { prompt: "not an array", tools: null } },
   });
   assert.deepEqual(config.providers.broken, {});
-  assert.equal(M.isInherited(config, "broken", "prompt"), true);
-  assert.equal(M.effectiveRules(config, "broken", "prompt"), config.global.prompt);
+  assert.deepEqual(M.providerRules(config, "broken", "prompt"), []);
+  assert.deepEqual(M.effectiveRules(config, "broken", "prompt"), config.global.prompt);
 });
 
-test("effective rules inherit by default and provider arrays override independently", () => {
+test("effective rules put provider rules first, then global rules", () => {
   const config = M.loadConfig({
     global: {
-      prompt: [{ mode: "substring", find: "G", replace: "g" }],
-      tools: [{ mode: "full", from: "a", to: "b" }],
+      prompt: [{ id: "g", mode: "substring", find: "G", replace: "g" }],
+      tools: [{ id: "gt", mode: "full", from: "a", to: "b" }],
     },
     providers: {
-      factory: { prompt: [] },
-      toolsOnly: { tools: [{ mode: "full", from: "c", to: "d" }] },
+      factory: {
+        prompt: [{ id: "p", mode: "substring", find: "P", replace: "p" }],
+      },
+      toolsOnly: { tools: [{ id: "t", mode: "full", from: "c", to: "d" }] },
     },
   });
 
-  assert.equal(M.isInherited(config, null, "prompt"), false);
-  assert.equal(M.isInherited(config, "missing", "prompt"), true);
-  assert.equal(M.isInherited(config, "factory", "prompt"), false);
-  assert.equal(M.isInherited(config, "factory", "tools"), true);
-  assert.deepEqual(M.effectiveRules(config, "factory", "prompt"), []);
-  assert.equal(M.effectiveRules(config, "factory", "tools"), config.global.tools);
-  assert.equal(M.effectiveRules(config, "toolsOnly", "prompt"), config.global.prompt);
-  assert.equal(M.effectiveRules(config, "toolsOnly", "tools"), config.providers.toolsOnly.tools);
+  assert.deepEqual(M.effectiveRules(config, null, "prompt"), config.global.prompt);
+  assert.deepEqual(M.effectiveRules(config, "missing", "prompt").map((rule) => rule.id), ["g"]);
+  assert.deepEqual(M.effectiveRules(config, "factory", "prompt").map((rule) => rule.id), ["p", "g"]);
+  assert.deepEqual(M.effectiveRules(config, "factory", "tools").map((rule) => rule.id), ["gt"]);
+  assert.deepEqual(M.effectiveRules(config, "toolsOnly", "prompt").map((rule) => rule.id), ["g"]);
+  assert.deepEqual(M.effectiveRules(config, "toolsOnly", "tools").map((rule) => rule.id), ["t", "gt"]);
+  assert.equal(M.hasProviderRules(config, "factory", "prompt"), true);
+  assert.equal(M.hasProviderRules(config, "factory", "tools"), false);
 });
 
-test("overriding copies global rules with new ids; inheriting removes empty provider entries", () => {
+test("ensureProviderSection creates an empty local list without copying global rules", () => {
   const config = M.loadConfig({
     global: {
       prompt: [{ id: "p1", mode: "substring", find: "a", replace: "b" }],
       tools: [{ id: "t1", mode: "full", from: "x", to: "y" }],
     },
   });
-  M.overrideSection(config, "factory", "prompt");
-  assert.equal(config.providers.factory.prompt.length, 1);
-  assert.notEqual(config.providers.factory.prompt[0].id, "p1");
-  assert.notEqual(config.providers.factory.prompt[0], config.global.prompt[0]);
-  assert.equal(M.hasOverride(config, "factory"), true);
-  assert.equal(M.isInherited(config, "factory", "tools"), true);
-
-  config.providers.factory.prompt[0].find = "changed";
+  const list = M.ensureProviderSection(config, "factory", "prompt");
+  assert.deepEqual(list, []);
+  assert.deepEqual(config.providers.factory.prompt, []);
+  assert.equal(config.providers.factory.tools, undefined);
+  list.push({ id: "local", enabled: true, mode: "substring", find: "c", replace: "d" });
   assert.equal(config.global.prompt[0].find, "a");
-
-  M.inheritSection(config, "factory", "prompt");
-  assert.equal(Object.hasOwn(config.providers, "factory"), false);
-  assert.equal(M.hasOverride(config, "factory"), false);
 });
 
 test("prompt validation checks required fields, flags and regex syntax, and skips disabled rules", () => {
@@ -187,29 +182,15 @@ test("validateConfig reports errors for global and provider rules, including hid
   ]);
 });
 
-test("cloneRules creates an independent copy with fresh ids", () => {
-  const rules = [
-    { id: "p1", enabled: false, mode: "regex", find: "a", flags: "i", replace: "b" },
-    { id: "p2", enabled: true, mode: "substring", find: "c", replace: "d" },
-  ];
-  const copy = M.cloneRules("prompt", rules);
-  assert.deepEqual(copy.map((rule) => rule.find), ["a", "c"]);
-  assert.notEqual(copy[0].id, "p1");
-  assert.notEqual(copy[1].id, "p2");
-  copy[0].find = "changed";
-  assert.equal(rules[0].find, "a");
-});
-
 test("special provider IDs survive saving and cannot change the object prototype", () => {
   const config = M.loadConfig({});
   for (const id of ["__proto__", "constructor", "global"]) {
-    M.overrideSection(config, id, "tools");
+    M.ensureProviderSection(config, id, "tools");
     assert.equal(({}).tools, undefined);
     const saved = JSON.parse(JSON.stringify(M.toOptions(config)));
     assert.deepEqual(saved.providers[id], { tools: [] });
-    assert.equal(M.isInherited(M.loadConfig(saved), id, "tools"), false);
-    M.inheritSection(config, id, "tools");
-    assert.equal(M.isInherited(config, id, "tools"), true);
+    assert.deepEqual(M.providerRules(M.loadConfig(saved), id, "tools"), []);
+    delete config.providers[id];
   }
 });
 

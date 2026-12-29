@@ -18,8 +18,16 @@ export function onProvider(body, ctx) {
   const scope = provider !== undefined && config.providers && hasOwn(config.providers, provider)
     ? config.providers[provider]
     : undefined;
-  const promptRules = compilePromptRules(Array.isArray(scope?.prompt) ? scope.prompt : config.global?.prompt);
-  const toolRules = compileToolRules(Array.isArray(scope?.tools) ? scope.tools : config.global?.tools);
+  // Provider rules run first, then global rules. Each section keeps its own
+  // 500-rule cap, so a provider with 500 rules still gets every global rule.
+  const promptRules = [
+    ...compilePromptRules(scope?.prompt),
+    ...compilePromptRules(config.global?.prompt),
+  ];
+  const toolRules = [
+    ...compileToolRules(scope?.tools),
+    ...compileToolRules(config.global?.tools),
+  ];
 
   let result = body;
   if (promptRules.length) result = applyPromptRules(result, ctx.protocol, promptRules);

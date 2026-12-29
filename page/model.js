@@ -75,8 +75,7 @@
   }
 
   // Keep every provider section the user saved, even if it has no rules yet.
-  // A missing section means "inherit global"; an array (including []) means
-  // "override". Unknown top-level keys are preserved when saving.
+  // Unknown top-level keys are preserved when saving.
   function loadConfig(raw) {
     const source = isObject(raw) ? raw : {};
     const globalSource = isObject(source.global) ? source.global : {};
@@ -150,44 +149,28 @@
     };
   }
 
-  function cloneRules(section, rules) {
-    const loader = section === "prompt" ? loadPromptRule : loadToolRule;
-    return (Array.isArray(rules) ? rules : []).map((rule) => {
-      const copy = loader(rule);
-      copy.id = newId(section === "prompt" ? "p" : "t");
-      return copy;
-    });
+  function providerRules(config, providerId, section) {
+    if (providerId === null || providerId === undefined) return [];
+    const local = config.providers?.[providerId]?.[section];
+    return Array.isArray(local) ? local : [];
   }
 
+  // Provider rules run first, then the global rules for the same section.
   function effectiveRules(config, providerId, section) {
-    if (providerId !== null && providerId !== undefined) {
-      const local = config.providers?.[providerId]?.[section];
-      if (Array.isArray(local)) return local;
-    }
-    return config.global?.[section] || [];
+    const global = config.global?.[section] || [];
+    if (providerId === null || providerId === undefined) return global;
+    return [...providerRules(config, providerId, section), ...global];
   }
 
-  function isInherited(config, providerId, section) {
-    if (providerId === null || providerId === undefined) return false;
-    return !Array.isArray(config.providers?.[providerId]?.[section]);
-  }
-
-  function overrideSection(config, providerId, section) {
+  function ensureProviderSection(config, providerId, section) {
     if (!isObject(config.providers[providerId])) config.providers[providerId] = {};
-    config.providers[providerId][section] = cloneRules(section, config.global[section]);
+    const scope = config.providers[providerId];
+    if (!Array.isArray(scope[section])) scope[section] = [];
+    return scope[section];
   }
 
-  function inheritSection(config, providerId, section) {
-    const scope = config.providers?.[providerId];
-    if (!scope) return;
-    delete scope[section];
-    if (!Object.keys(scope).length) delete config.providers[providerId];
-  }
-
-  function hasOverride(config, providerId) {
-    const scope = config.providers?.[providerId];
-    if (!scope) return false;
-    return Array.isArray(scope.prompt) || Array.isArray(scope.tools);
+  function hasProviderRules(config, providerId, section) {
+    return providerRules(config, providerId, section).length > 0;
   }
 
   function validatePromptRule(rule, zh) {
@@ -267,12 +250,10 @@
     newToolRule,
     loadConfig,
     toOptions,
-    cloneRules,
+    providerRules,
     effectiveRules,
-    isInherited,
-    overrideSection,
-    inheritSection,
-    hasOverride,
+    ensureProviderSection,
+    hasProviderRules,
     validateRule,
     validateConfig,
   };

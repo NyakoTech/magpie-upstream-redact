@@ -36,8 +36,8 @@
     save: ["Save", "保存"],
     scopes: ["Scopes", "范围"],
     scopeHint: [
-      "Global rules are the default. A provider can inherit or replace each section.",
-      "全局规则是默认值。每个提供商可以分别继承或覆盖两个部分。",
+      "Global rules apply to every provider. Provider rules run first, then global rules.",
+      "全局规则对所有提供商生效。提供商规则先执行，然后执行全局规则。",
     ],
   };
 
@@ -140,6 +140,12 @@
     return Array.isArray(local) ? local : null;
   }
 
+  function editableListOrCreate(section) {
+    const providerId = currentProviderId();
+    if (providerId === null) return config.global[section];
+    return M.ensureProviderSection(config, providerId, section);
+  }
+
   function findRule(section, ruleId) {
     const list = editableList(section);
     return list ? list.find((rule) => rule.id === ruleId) : null;
@@ -202,8 +208,11 @@
       button.append(textBox);
 
       const badges = el("span", "scope-badges");
-      if (entry.providerId !== null && M.hasOverride(config, entry.providerId)) {
-        badges.append(el("span", "badge override", tr("override", "覆盖")));
+      if (entry.providerId !== null && (
+        M.hasProviderRules(config, entry.providerId, "prompt") ||
+        M.hasProviderRules(config, entry.providerId, "tools")
+      )) {
+        badges.append(el("span", "badge override", tr("local", "本地")));
       }
       const errorCount = errors.get(entry.key) || 0;
       if (errorCount) badges.append(el("span", "badge error", String(errorCount)));
@@ -353,16 +362,24 @@
     return row;
   }
 
-  function renderInherited(section, globalRules) {
+  function renderGlobalAfter(section, globalRules) {
     const box = el("div", "inherited-box");
     if (!globalRules.length) {
       box.append(el("p", "inherited-title", tr(
-        "Global has no rules, so this section does nothing for this provider.",
-        "全局没有规则，因此该部分对此提供商不生效。",
+        "Global has no rules for this section, so only the provider rules above run.",
+        "全局在该部分没有规则，因此只执行上面的提供商规则。",
       )));
       return box;
     }
-    box.append(el("p", "inherited-title", `${tr("Using global rules", "正在使用全局规则")} · ${countText(globalRules)}`));
+    const titleRow = el("div", "inherit-row");
+    titleRow.append(
+      el("p", "inherited-title", `${tr("Then global rules", "随后执行全局规则")} · ${countText(globalRules)}`),
+    );
+    const editGlobal = el("button", "link-btn", tr("Edit global rules", "编辑全局规则"));
+    editGlobal.type = "button";
+    editGlobal.dataset.action = "edit-global";
+    titleRow.append(editGlobal);
+    box.append(titleRow);
     const list = el("ul", "preview-list");
     const limit = 6;
     for (const rule of globalRules.slice(0, limit)) {
@@ -377,9 +394,9 @@
 
   function renderSection(providerId, section) {
     const isPrompt = section === "prompt";
-    const inherited = M.isInherited(config, providerId, section);
-    const rules = M.effectiveRules(config, providerId, section);
     const globalRules = config.global[section];
+    const localRules = providerId === null ? globalRules : M.providerRules(config, providerId, section);
+    const effectiveRules = M.effectiveRules(config, providerId, section);
 
     const card = el("section", "card");
     const head = el("div", "card-head");
@@ -392,27 +409,18 @@
           "改写发往上游的系统级指令。用户、助手和工具内容保持不变。",
         )
         : tr(
-          "Rename tools on the way upstream and restore the original names in replies. The first matching rule wins.",
-          "在发往上游时重命名工具，并在回复中还原原名称。每个工具只应用第一条匹配的规则。",
+          "Rename tools on the way upstream and restore the original names in replies. The first matching rule wins, and provider rules are checked before global rules.",
+          "在发往上游时重命名工具，并在回复中还原原名称。每个工具只应用第一条匹配的规则，提供商规则先于全局规则检查。",
         )),
     );
-    head.append(headText, el("span", "count", countText(rules)));
+    head.append(headText, el("span", "count", countText(providerId === null ? localRules : effectiveRules)));
     card.append(head);
 
     if (providerId !== null) {
-      const inheritRow = el("div", "inherit-row");
-      const label = el("label", "check");
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = inherited;
-      checkbox.dataset.action = "inherit";
-      checkbox.dataset.section = section;
-      label.append(checkbox, document.createTextNode(tr("Use global rules", "使用全局规则")));
-      const editGlobal = el("button", "link-btn", tr("Edit global rules", "编辑全局规则"));
-      editGlobal.type = "button";
-      editGlobal.dataset.action = "edit-global";
-      inheritRow.append(label, editGlobal);
-      card.append(inheritRow);
+      card.append(el("p", "field-hint", tr(
+        "Provider rules run first. Global rules for this section run afterward and still apply.",
+        "提供商规则先执行，随后仍会执行该部分的全局规则。",
+      )));
     }
 
     const hint = el("p", "field-hint", isPrompt
@@ -430,33 +438,36 @@
       "最终名称须符合协议要求且不超过 64 个字符。若出现冲突或无效别名，本次请求会跳过所有工具改名。",
     )));
 
-    if (inherited) {
-      card.append(renderInherited(section, globalRules));
-      return card;
-    }
-
     const list = el("div", "rules");
-    if (!rules.length) {
+    if (!localRules.length) {
       const emptyText = providerId === null
         ? tr("No rules yet. Add one to start changing requests.", "暂无规则。添加一条规则后即可开始改写请求。")
-        : isPrompt
-          ? tr("No local prompt rules. Prompt rewriting is disabled for this provider.", "没有本地提示词规则。该提供商不会改写提示词。")
-          : tr("No local tool rules. Tool renaming is disabled for this provider.", "没有本地工具规则。该提供商不会重命名工具。");
+        : globalRules.length
+          ? isPrompt
+            ? tr("No provider prompt rules. Only the global prompt rules below run.", "没有提供商提示词规则，仅执行下方的全局提示词规则。")
+            : tr("No provider tool rules. Only the global tool rules below run.", "没有提供商工具规则，仅执行下方的全局工具规则。")
+          : isPrompt
+            ? tr("No prompt rules here or in global, so prompt rewriting does nothing for this provider.", "此处和全局都没有提示词规则，因此该提供商不会改写提示词。")
+            : tr("No tool rules here or in global, so tool renaming does nothing for this provider.", "此处和全局都没有工具规则，因此该提供商不会重命名工具。");
       list.append(el("div", "empty-box", emptyText));
     } else {
-      rules.forEach((rule, index) => list.append(renderRule(section, rule, index, rules.length)));
+      localRules.forEach((rule, index) => list.append(renderRule(section, rule, index, localRules.length)));
     }
     card.append(list);
 
     const foot = el("div", "card-foot");
-    const add = el("button", "add-btn", isPrompt ? tr("+ Add prompt rule", "+ 添加提示词规则") : tr("+ Add tool rule", "+ 添加工具规则"));
+    const add = el("button", "add-btn", isPrompt
+      ? (providerId === null ? tr("+ Add prompt rule", "+ 添加提示词规则") : tr("+ Add provider prompt rule", "+ 添加提供商提示词规则"))
+      : (providerId === null ? tr("+ Add tool rule", "+ 添加工具规则") : tr("+ Add provider tool rule", "+ 添加提供商工具规则")));
     add.type = "button";
     add.dataset.action = "add";
     add.dataset.section = section;
-    add.disabled = rules.length >= M.MAX_RULES;
+    add.disabled = localRules.length >= M.MAX_RULES;
     foot.append(add);
     if (add.disabled) foot.append(el("span", "field-hint", tr("Limit of 500 rules reached", "已达到 500 条规则上限")));
     card.append(foot);
+
+    if (providerId !== null) card.append(renderGlobalAfter(section, globalRules));
     return card;
   }
 
@@ -469,8 +480,8 @@
       head.append(
         el("h2", "", tr("Global", "全局")),
         el("p", "", tr(
-          "Used by every provider that inherits a section. Provider overrides replace a section, not add to it.",
-          "供所有继承该部分的提供商使用。提供商覆盖会替换该部分，而不是追加规则。",
+          "Applied to every provider after that provider's own rules for the same section.",
+          "对每个提供商生效，并在该提供商同一部分的规则之后执行。",
         )),
       );
     } else {
@@ -478,8 +489,8 @@
       head.append(
         el("h2", "", entry ? entry.name : providerId),
         el("p", "", tr(
-          `Applies when ${providerId} is the upstream provider selected for a request.`,
-          `当请求最终选择的上游提供商为 ${providerId} 时生效。`,
+          `Provider rules run first, then global rules, when ${providerId} is the upstream provider selected for a request.`,
+          `当请求最终选择的上游提供商为 ${providerId} 时，先执行提供商规则，再执行全局规则。`,
         )),
       );
     }
@@ -569,16 +580,6 @@
     const target = event.target;
     if (!target || !target.dataset) return;
     const action = target.dataset.action;
-    if (action === "inherit") {
-      const section = target.dataset.section;
-      const providerId = currentProviderId();
-      if (providerId === null) return;
-      if (target.checked) M.inheritSection(config, providerId, section);
-      else M.overrideSection(config, providerId, section);
-      changed();
-      renderAll();
-      return;
-    }
     if (action === "enabled" || action === "mode") {
       const section = target.dataset.section;
       const rule = findRule(section, target.dataset.ruleId);
@@ -603,7 +604,7 @@
 
     if (action === "add") {
       const section = button.dataset.section;
-      const list = editableList(section);
+      const list = editableListOrCreate(section);
       if (!list || list.length >= M.MAX_RULES) return;
       const rule = section === "prompt" ? M.newPromptRule() : M.newToolRule();
       list.push(rule);

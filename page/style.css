@@ -336,6 +336,16 @@ select:focus-visible {
   font-size: 13px;
 }
 
+.inherited-box .inherit-row {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.inherited-box .inherit-row .inherited-title {
+  margin: 0;
+}
+
 .preview-list {
   display: flex;
   flex-direction: column;

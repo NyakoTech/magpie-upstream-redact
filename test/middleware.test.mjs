@@ -388,13 +388,25 @@ test("swaps and chains of renamed names remain unambiguous", () => {
   assert.deepEqual(chainedReply.choices[0].message.tool_calls.map((call) => call.function.name), ["a", "b"]);
 });
 
-test("provider sections override global independently and empty overrides disable a section", () => {
+test("provider sections run before global rules and empty provider sections do not disable global", () => {
   const opts = options({
-    prompt: [{ mode: "substring", find: "GLOBAL_PROMPT", replace: "global prompt" }],
-    tools: [{ mode: "full", from: "global_tool", to: "gt" }],
+    prompt: [
+      { mode: "substring", find: "GLOBAL_PROMPT", replace: "global prompt" },
+      { mode: "substring", find: "MID", replace: "DONE" },
+    ],
+    tools: [
+      { mode: "full", from: "global_tool", to: "gt" },
+      { mode: "full", from: "shared", to: "global_shared" },
+    ],
     providers: {
       factory: {
-        prompt: [{ mode: "substring", find: "FACTORY_PROMPT", replace: "factory prompt" }],
+        prompt: [
+          { mode: "substring", find: "FACTORY_PROMPT", replace: "factory prompt" },
+          { mode: "substring", find: "STEP", replace: "MID" },
+        ],
+        tools: [
+          { mode: "full", from: "shared", to: "provider_shared" },
+        ],
       },
       bare: {
         prompt: [],
@@ -404,19 +416,21 @@ test("provider sections override global independently and empty overrides disabl
   });
 
   const factory = request({
-    messages: [{ role: "system", content: "GLOBAL_PROMPT FACTORY_PROMPT" }],
-    tools: [{ type: "function", function: { name: "global_tool" } }],
+    messages: [{ role: "system", content: "STEP FACTORY_PROMPT GLOBAL_PROMPT" }],
+    tools: [
+      { type: "function", function: { name: "global_tool" } },
+      { type: "function", function: { name: "shared" } },
+    ],
   }, { protocol: "chat", provider: "factory", opts });
-  assert.equal(factory.body.messages[0].content, "GLOBAL_PROMPT factory prompt");
-  assert.equal(factory.body.tools[0].function.name, "gt");
+  assert.equal(factory.body.messages[0].content, "DONE factory prompt global prompt");
+  assert.deepEqual(factory.body.tools.map((tool) => tool.function.name), ["gt", "provider_shared"]);
 
   const bare = request({
-    messages: [{ role: "system", content: "GLOBAL_PROMPT FACTORY_PROMPT" }],
+    messages: [{ role: "system", content: "GLOBAL_PROMPT" }],
     tools: [{ type: "function", function: { name: "global_tool" } }],
   }, { protocol: "chat", provider: "bare", opts });
-  assert.equal(bare.body.messages[0].content, "GLOBAL_PROMPT FACTORY_PROMPT");
-  assert.equal(bare.body.tools[0].function.name, "global_tool");
-  assert.equal(bare.state.magpieUpstreamRedact, undefined);
+  assert.equal(bare.body.messages[0].content, "global prompt");
+  assert.equal(bare.body.tools[0].function.name, "gt");
 
   const unknown = request({
     messages: [{ role: "system", content: "GLOBAL_PROMPT" }],
@@ -426,7 +440,7 @@ test("provider sections override global independently and empty overrides disabl
 
 test("state is reset for each provider try so a failed try cannot affect the next reply", () => {
   const opts = options({
-    tools: [{ mode: "full", from: "read_file", to: "rf" }],
+    tools: [],
     providers: {
       factory: { tools: [{ mode: "full", from: "read_file", to: "rf" }] },
       other: { tools: [] },
@@ -664,13 +678,13 @@ test("Anthropic tool references round-trip in history, search results and stream
   assert.deepEqual(event({ type: "content_block_start", content_block: search("r") }, { protocol, state }).content_block, search("read"));
 });
 
-test("only effective rules are read, including special provider names", () => {
-  const opts = { global: { get prompt() { throw Error("unused global"); } }, providers: {
+test("provider and global rules are read together, ignoring unrelated providers", () => {
+  const opts = { global: { prompt: [{ mode: "regex", find: "y", replace: "z" }] }, providers: {
     get other() { throw Error("unrelated provider"); },
     ["__proto__"]: { prompt: [{ mode: "regex", find: "x", replace: "y" }] },
   } };
   const { body } = request({ system: [{ text: "xx" }, { text: "x" }] }, { protocol: "anthropic", provider: "__proto__", opts });
-  assert.deepEqual(body.system, [{ text: "yy" }, { text: "y" }]);
+  assert.deepEqual(body.system, [{ text: "zz" }, { text: "z" }]);
 });
 
 test("expansion limits discard only the oversized step, including capture expansions", () => {
