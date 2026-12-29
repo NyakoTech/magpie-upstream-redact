@@ -250,7 +250,7 @@
     label.append(el("span", "", labelText));
     const input = document.createElement(options.tag === "textarea" ? "textarea" : "input");
     if (options.tag !== "textarea") input.type = "text";
-    if (options.tag === "textarea") input.rows = 2;
+    if (options.tag === "textarea") input.rows = 1;
     input.dataset.field = fieldName;
     input.value = options.value;
     if (options.placeholder) input.placeholder = options.placeholder;
